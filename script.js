@@ -10,6 +10,7 @@
   const t = (key, values = {}) => String((getDict()[key] != null) ? getDict()[key] : key)
     .replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
   let currentResult = null;
+  let statusKey = "initial";
 
   // ===== サンプル入力 =====
   const sampleWindows = `Name                           Version
@@ -64,8 +65,7 @@
     exportBtns.classList.add("hidden");
     exportCsvBtn.disabled = true;
     exportJsonBtn.disabled = true;
-    resultStatus.textContent = t(key);
-    resultStatus.classList.remove("warning");
+    showStatus(key);
     inputCount.textContent = t("inputCount", { count: rawInput.value.length });
   }
   rawInput.addEventListener("input", () => invalidate());
@@ -100,25 +100,39 @@
     invalidate();
     const result = core.parseInventory(rawInput.value, inputFormat.value);
     if (result.error) {
-      resultStatus.textContent = t(result.error);
-      resultStatus.classList.add("warning");
+      showStatus(result.error);
       return;
     }
     currentResult = result;
-    const count = status => result.lines.filter(line => line.status === status).length;
-    resultStatus.textContent = t("summary", {
-      format: t("format_" + result.format), total: result.lines.length, entries: result.entries.length,
-      accepted: count("accepted"), held: count("held"), excluded: count("excluded"), ignored: count("ignored")
-    });
-    resultStatus.classList.toggle("warning", count("held") + count("excluded") > 0);
-    renderTable(result.entries);
-    renderIssues(result.lines.filter(line => line.status === "held" || line.status === "excluded"));
+    showStatus("summary");
+    renderResult(result);
     if (result.entries.length) {
       exportBtns.classList.remove("hidden");
       exportCsvBtn.disabled = false;
       exportJsonBtn.disabled = false;
     }
   });
+
+  function showStatus(key) {
+    statusKey = key;
+    if (key !== "summary") {
+      resultStatus.textContent = t(key);
+      resultStatus.classList.toggle("warning", !["initial", "changed", "cleared"].includes(key));
+      return;
+    }
+    const result = currentResult;
+    const count = status => result.lines.filter(line => line.status === status).length;
+    resultStatus.textContent = t("summary", {
+      format: t("format_" + result.format), total: result.lines.length, entries: result.entries.length,
+      accepted: count("accepted"), held: count("held"), excluded: count("excluded"), ignored: count("ignored")
+    });
+    resultStatus.classList.toggle("warning", count("held") + count("excluded") > 0);
+  }
+
+  function renderResult(result) {
+    renderTable(result.entries);
+    renderIssues(result.lines.filter(line => line.status === "held" || line.status === "excluded"));
+  }
 
   // ===== タブ切り替え =====
   function activateTab(which) {
@@ -174,7 +188,7 @@
   function renderIssues(issues) {
     if (!issues.length) return;
     const details = document.createElement("details");
-    details.open = true;
+    details.open = issueArea.querySelector("details")?.open ?? true;
     const summary = document.createElement("summary");
     summary.textContent = t("issues", { count: issues.length });
     details.append(summary);
@@ -197,33 +211,32 @@
   // ===== エクスポート =====
   exportCsvBtn.addEventListener("click", () => {
     if (!currentResult?.entries.length) return;
-    downloadFile("inventory.csv", core.toCsv(currentResult.entries), "text/csv;charset=utf-8");
+    downloadFile("inventory.csv", core.toCsv, "text/csv;charset=utf-8");
   });
 
   exportJsonBtn.addEventListener("click", () => {
     if (!currentResult?.entries.length) return;
-    downloadFile("inventory.json", core.toJson(currentResult.entries), "application/json;charset=utf-8");
+    downloadFile("inventory.json", core.toJson, "application/json;charset=utf-8");
   });
 
   // ===== ユーティリティ =====
-  function downloadFile(filename, content, mime) {
-    const blob = new Blob([content], { type: mime });
-    if (blob.size > core.LIMITS.exportBytes) {
-      resultStatus.textContent = t("exportLimit");
-      resultStatus.classList.add("warning");
-      return;
-    }
+  function downloadFile(filename, serialize, mime) {
     let url;
     const link = document.createElement("a");
     try {
+      const blob = new Blob([serialize(currentResult.entries)], { type: mime });
+      if (blob.size > core.LIMITS.exportBytes) {
+        showStatus("exportLimit");
+        return;
+      }
       url = URL.createObjectURL(blob);
       link.href = url;
       link.download = filename;
       document.body.append(link);
       link.click();
+      showStatus("summary");
     } catch {
-      resultStatus.textContent = t("exportFailed");
-      resultStatus.classList.add("warning");
+      showStatus("exportFailed");
     } finally {
       link.remove();
       if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -232,11 +245,12 @@
 
   invalidate("initial");
 
-  // 言語が変わったら、結果が出ていれば作り直して動的な文言も新しい言語にする。
-  if (globalThis.I18N && typeof globalThis.I18N.onChange === "function") {
-    globalThis.I18N.onChange(() => {
-      inputCount.textContent = t("inputCount", { count: rawInput.value.length });
-      if (currentResult) processBtn.click();
-    });
+  // 保存済み言語の初期適用と切替時は、再解析せずに現在の表示を翻訳する。
+  function translateResult() {
+    inputCount.textContent = t("inputCount", { count: rawInput.value.length });
+    showStatus(statusKey);
+    if (currentResult) renderResult(currentResult);
   }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", translateResult);
+  globalThis.I18N?.onChange?.(translateResult);
 })();
