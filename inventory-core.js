@@ -26,7 +26,7 @@
   function parseColumns(raw) {
     let fields;
     if (raw.includes("\t")) {
-      fields = raw.trimStart().split("\t");
+      fields = raw.split("\t");
     } else if (/ {2,}/.test(raw.trim())) {
       fields = raw.trim().split(/ {2,}/);
     } else {
@@ -52,6 +52,7 @@
     result.format = requested === "auto" ? detectFormat(lines) : requested;
     let wingetHeader = false;
     let wingetColumns = 0;
+    let brewNameBytes = 0;
     for (const [index, raw] of lines.entries()) {
       const line = raw.trim();
       if (!line) continue;
@@ -107,6 +108,11 @@
         ignored ||= /^brew list (?:--cask )?--versions$/.test(line);
         const [name, ...versions] = line.split(/\s+/);
         if (!ignored && /^[A-Za-z0-9@+_.\/-]+$/.test(name) && versions.length && versions.every(v => VERSION.test(v))) {
+          if (result.entries.length + versions.length > LIMITS.entries) return fail("entryLimit");
+          // Each version repeats the ASCII name in both exports. Stop before rendering
+          // if even the names alone would exceed the size limit.
+          brewNameBytes += name.length * versions.length;
+          if (brewNameBytes > LIMITS.exportBytes) return fail("exportLimit");
           entries = versions.map(version => ({ name, version }));
         }
       }

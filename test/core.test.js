@@ -57,6 +57,21 @@ test("brew multiple versions keep source line", () => {
   assert.deepEqual(pairs(result), [["git", "2.45.0"], ["git", "2.46.0"]]);
   assert.deepEqual(result.entries.map(item => item.line), [2, 2]);
 });
+
+test("two columns never shift a leading empty field into the name", () => {
+  const result = parse("\tProduct\t1.0\n  \tTool\t2.0\n  Good Name\t", "columns");
+  assert.deepEqual(pairs(result), [["Good Name", ""]]);
+  assert.deepEqual(result.lines.map(item => item.status), ["held", "held", "accepted"]);
+});
+
+test("reject a brew list if expanded names alone exceed the export budget", () => {
+  const name = "a".repeat(2200);
+  const line = name + " 1".repeat(2400);
+  assert.equal(parse(line, "brew").entries.length, 2400);
+  const result = parse(line + "\n" + line, "brew");
+  assert.equal(result.error, "exportLimit");
+  assert.deepEqual(result.entries, []);
+});
 test("brew explicit format", () => assert.equal(parse("git 2.45.0 2.46.0", "brew").entries.length, 2));
 test("mixed formats are held rather than guessed", () => {
   const result = parse("Name  Id  Version\nbrew list --versions\ngit 1.0");
